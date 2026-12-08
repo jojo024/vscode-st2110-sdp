@@ -1,0 +1,67 @@
+{
+  "name": "st2110-sdp",
+  "displayName": "SMPTE ST 2110 SDP",
+  "description": "Syntax highlighting, folding and outline for SDP files (RFC 4566 / 8866) with SMPTE ST 2110 / ST 2022-7 extensions.",
+  "version": "0.1.0",
+  "publisher": "your-publisher-id",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jojo024/vscode-st2110-sdp.git"
+  },
+  "homepage": "https://github.com/jojo024/vscode-st2110-sdp#readme",
+  "bugs": {
+    "url": "https://github.com/jojo024/vscode-st2110-sdp/issues"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "sdp",
+    "st2110",
+    "smpte",
+    "2110",
+    "broadcast",
+    "rtp",
+    "ptp",
+    "nmos"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "sdp",
+        "aliases": [
+          "SDP (ST 2110)",
+          "sdp"
+        ],
+        "extensions": [
+          ".sdp"
+        ],
+        "firstLine": "^v=0\\s*$",
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "sdp",
+        "scopeName": "source.sdp",
+        "path": "./syntaxes/sdp.tmLanguage.json"
+      }
+    ]
+  },
+  "scripts": {
+    "build:grammar": "node scripts/build-grammar.js",
+    "test": "node test/grammar.test.js",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^4.1.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
+  }
+}
