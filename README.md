@@ -30,7 +30,13 @@ Files ending in `.sdp` are picked up automatically, and so is any file whose fir
 
 ## Install
 
-Download `st2110-sdp-0.1.0.vsix` from the [latest release](https://github.com/jojo024/vscode-st2110-sdp/releases/latest), then:
+From the **VS Code Marketplace**: search for `ST 2110 SDP` in the Extensions view, or run:
+
+```bash
+code --install-extension jojo024.st2110-sdp
+```
+
+Or download `st2110-sdp-0.1.0.vsix` from the [latest release](https://github.com/jojo024/vscode-st2110-sdp/releases/latest), then:
 
 ```bash
 code --install-extension st2110-sdp-0.1.0.vsix
@@ -65,5 +71,3 @@ All scopes end in `.sdp`, so you can recolor anything in `settings.json`:
 ```
 
 The second rule colors unknown fmtp keys red.
-
-Before you publish to the Marketplace, set `publisher` in `package.json` to your publisher ID.

@@ -3,8 +3,9 @@
   "displayName": "SMPTE ST 2110 SDP",
   "description": "Syntax highlighting, folding and outline for SDP files (RFC 4566 / 8866) with SMPTE ST 2110 / ST 2022-7 extensions.",
   "version": "0.1.0",
-  "publisher": "your-publisher-id",
+  "publisher": "jojo024",
   "license": "MIT",
+  "icon": "icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/jojo024/vscode-st2110-sdp.git"
