@@ -425,8 +425,8 @@ function checkClocks(md, session, wholeLine, add) {
         if (!g || octets !== 8) {
           const len = g ? g[1].length : m[2].split(':')[0].length;
           add(n, gs, gs + len, 'error', 'ST10-18', octets === 6
-            ? 'The PTP grandmaster identity is a 64-bit EUI-64 (8 octets, e.g. "EC-46-70-FF-FE-0D-27-2B"), not a 6-octet MAC address (RFC 7273 §4.8).'
-            : 'The PTP grandmaster identity must be 8 hex octets separated by "-", e.g. "EC-46-70-FF-FE-0D-27-2B" (RFC 7273 §4.8).');
+            ? 'The PTP grandmaster identity is a 64-bit EUI-64 (8 octets, e.g. "00-1D-C1-FF-FE-12-34-56"), not a 6-octet MAC address (RFC 7273 §4.8).'
+            : 'The PTP grandmaster identity must be 8 hex octets separated by "-", e.g. "00-1D-C1-FF-FE-12-34-56" (RFC 7273 §4.8).');
         } else if (g[2] === undefined && m[1] === 'IEEE1588-2008') {
           add(n, gs, gs + g[1].length, 'error', 'ST10-26', 'A PTP domain number must follow the grandmaster identity: "IEEE1588-2008:<GM-ID>:<domain>" (ST 2110-10 §8.2).',
             { title: 'Add domain :127 (ST 2059-2 default)', start: gs + g[1].length, end: gs + g[1].length, text: ':127' });
