@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Long lines (such as `a=fmtp`) now wrap at the window edge in SDP files, with the wrapped part indented.
+  Turn it off with `"[sdp]": { "editor.wordWrap": "off" }` in your settings.
+
 ## 0.2.0
 
 - **Validation** against RFC 8866 and SMPTE ST 2110-10/-20/-21/-22/-30/-31/-40 and ST 2022-7. More than

@@ -62,6 +62,17 @@ Fold the session header and each `m=` block. The Outline view and breadcrumbs li
 
 Files ending in `.sdp` are picked up automatically, and so is any file whose first line is `v=0`.
 
+### Word wrap
+
+Long lines such as `a=fmtp` wrap at the window edge, with the continuation indented, so the whole line
+stays visible. To turn it off for SDP files, add this to your settings:
+
+```jsonc
+"[sdp]": { "editor.wordWrap": "off" }
+```
+
+`Alt+Z` (`Option+Z` on Mac) toggles wrapping for the current editor.
+
 ## Install
 
 From the **VS Code Marketplace**: search for `ST 2110 SDP` in the Extensions view, or run:
@@ -70,10 +81,10 @@ From the **VS Code Marketplace**: search for `ST 2110 SDP` in the Extensions vie
 code --install-extension jojo024.st2110-sdp
 ```
 
-Or download [`st2110-sdp-0.2.0.vsix`](https://github.com/jojo024/vscode-st2110-sdp/raw/main/dist/st2110-sdp-0.2.0.vsix), then:
+Or download [`st2110-sdp-0.2.1.vsix`](https://github.com/jojo024/vscode-st2110-sdp/raw/main/dist/st2110-sdp-0.2.1.vsix), then:
 
 ```bash
-code --install-extension st2110-sdp-0.2.0.vsix
+code --install-extension st2110-sdp-0.2.1.vsix
 ```
 
 Or, in VS Code: Extensions view → `…` → **Install from VSIX…**
