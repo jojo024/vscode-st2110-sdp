@@ -1,5 +1,9 @@
 'use strict';
 const vscode = require('vscode');
+const { validate, parseParams } = require('./validator');
+const spec = require('./spec');
+
+const SOURCE = 'ST 2110 SDP';
 
 /**
  * Splits an SDP document into its session section and one section per m= line.
@@ -48,10 +52,156 @@ function describeMedia(section) {
   };
 }
 
+// ------------------------------------------------------------------ validation
+
+const SEVERITY = {
+  error: vscode.DiagnosticSeverity.Error,
+  warning: vscode.DiagnosticSeverity.Warning,
+  info: vscode.DiagnosticSeverity.Information,
+  hint: vscode.DiagnosticSeverity.Hint,
+};
+
+function settings() {
+  const c = vscode.workspace.getConfiguration('st2110Sdp.validation');
+  return { enabled: c.get('enabled', true), ignore: new Set(c.get('ignore', [])) };
+}
+
+function issuesFor(document) {
+  const cfg = settings();
+  if (!cfg.enabled) return [];
+  return validate(document.getText()).filter((d) => !cfg.ignore.has(d.code));
+}
+
+function refresh(document, collection) {
+  if (document.languageId !== 'sdp') return;
+  collection.set(document.uri, issuesFor(document).map((d) => {
+    const diag = new vscode.Diagnostic(new vscode.Range(d.line, d.start, d.line, d.end), d.message, SEVERITY[d.severity]);
+    diag.code = d.code;
+    diag.source = SOURCE;
+    return diag;
+  }));
+}
+
+const codeActionProvider = {
+  provideCodeActions(document, range, context) {
+    const ours = context.diagnostics.filter((d) => d.source === SOURCE);
+    if (!ours.length) return [];
+    const actions = [];
+    const issues = issuesFor(document);
+    for (const diag of ours) {
+      const issue = issues.find((i) => i.code === diag.code && i.line === diag.range.start.line && i.start === diag.range.start.character);
+      if (issue && issue.fix) {
+        const action = new vscode.CodeAction(issue.fix.title, vscode.CodeActionKind.QuickFix);
+        action.edit = new vscode.WorkspaceEdit();
+        action.edit.replace(document.uri, new vscode.Range(issue.line, issue.fix.start, issue.line, issue.fix.end), issue.fix.text);
+        action.diagnostics = [diag];
+        action.isPreferred = true;
+        actions.push(action);
+      }
+    }
+    for (const code of new Set(ours.map((d) => d.code))) {
+      const action = new vscode.CodeAction(`Ignore rule ${code} in settings`, vscode.CodeActionKind.QuickFix);
+      action.command = { command: 'st2110Sdp.ignoreRule', title: action.title, arguments: [code] };
+      action.diagnostics = ours.filter((d) => d.code === code);
+      actions.push(action);
+    }
+    return actions;
+  },
+};
+
+// ------------------------------------------------------------------ hover
+
+function enumTable(values, current) {
+  return Object.entries(values).map(([k, v]) => `- \`${k}\`${k === current ? ' ◀' : ''} — ${v}`).join('\n');
+}
+
+function hoverFor(line, ch) {
+  // Line type letter
+  if (ch <= 1 && /^[a-z]=/.test(line)) {
+    const t = spec.LINE_TYPES[line[0]];
+    return t && { text: `**${line[0]}=** ${t[0]}\n\n${t[1]}`, start: 0, end: 1 };
+  }
+  if (!line.startsWith('a=')) return undefined;
+  const am = /^a=([^:\s]+)/.exec(line);
+  if (!am) return undefined;
+  const nameEnd = 2 + am[1].length;
+  if (ch >= 2 && ch < nameEnd) {
+    const doc = spec.ATTRIBUTES[am[1]];
+    return doc && { text: `**a=${am[1]}**\n\n${doc}`, start: 2, end: nameEnd };
+  }
+  if (am[1] === 'rtpmap') {
+    const r = /^a=rtpmap:\d+ ([^/\s]+)/.exec(line);
+    if (r) {
+      const s = line.indexOf(r[1], nameEnd);
+      const enc = spec.ENCODINGS[r[1]];
+      if (enc && ch >= s && ch < s + r[1].length) {
+        const kinds = { video: 'video', audio: 'audio', anc: 'ancillary data' };
+        return { text: `**${r[1]}** — ${enc.std} ${kinds[enc.kind]}${enc.clock ? `, RTP clock ${enc.clock} Hz` : ''}`, start: s, end: s + r[1].length };
+      }
+    }
+  }
+  if (am[1] === 'fmtp') {
+    const f = /^a=fmtp:\d+ +/.exec(line);
+    if (!f) return undefined;
+    for (const p of parseParams(line.slice(f[0].length), f[0].length)) {
+      const end = p.valEnd !== undefined ? p.valEnd : p.keyEnd;
+      if (ch < p.keyStart || ch >= end) continue;
+      const def = spec.VIDEO_PARAMS[p.key] || spec.OTHER_PARAMS[p.key];
+      if (!def) return undefined;
+      let text = `**${p.key}**\n\n${def.doc}`;
+      if (p.key === 'channel-order' && p.value) {
+        const m = /^SMPTE2110\.\(([^)]*)\)$/.exec(p.value);
+        if (m) {
+          const rows = m[1].split(',').map((sym) => { const g = spec.channelGroup(sym); return `- \`${sym}\` — ${g ? `${g[1]} (${g[0]} ch)` : 'unknown'}`; });
+          text += `\n\n${rows.join('\n')}`;
+        }
+      } else if (def.values) {
+        text += `\n\n${enumTable(def.values, p.value)}`;
+      }
+      return { text, start: p.keyStart, end };
+    }
+  }
+  return undefined;
+}
+
+// ------------------------------------------------------------------ activate
+
 function activate(context) {
   const selector = { language: 'sdp' };
+  const collection = vscode.languages.createDiagnosticCollection('st2110-sdp');
+  const timers = new Map();
+  const schedule = (document) => {
+    const key = document.uri.toString();
+    clearTimeout(timers.get(key));
+    timers.set(key, setTimeout(() => { timers.delete(key); refresh(document, collection); }, 250));
+  };
+  const refreshAll = () => vscode.workspace.textDocuments.forEach((d) => refresh(d, collection));
 
   context.subscriptions.push(
+    collection,
+    vscode.workspace.onDidOpenTextDocument((d) => refresh(d, collection)),
+    vscode.workspace.onDidChangeTextDocument((e) => schedule(e.document)),
+    vscode.workspace.onDidCloseTextDocument((d) => collection.delete(d.uri)),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('st2110Sdp')) refreshAll(); }),
+
+    vscode.commands.registerCommand('st2110Sdp.ignoreRule', async (code) => {
+      const c = vscode.workspace.getConfiguration('st2110Sdp.validation');
+      const list = new Set(c.get('ignore', []));
+      list.add(code);
+      await c.update('ignore', [...list], vscode.ConfigurationTarget.Global);
+      vscode.window.showInformationMessage(`SDP rule ${code} is now ignored. Remove it from "st2110Sdp.validation.ignore" in settings to re-enable it.`);
+    }),
+
+    vscode.languages.registerCodeActionsProvider(selector, codeActionProvider, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
+
+    vscode.languages.registerHoverProvider(selector, {
+      provideHover(document, position) {
+        const h = hoverFor(document.lineAt(position.line).text, position.character);
+        if (!h) return undefined;
+        return new vscode.Hover(new vscode.MarkdownString(h.text), new vscode.Range(position.line, h.start, position.line, h.end));
+      },
+    }),
+
     vscode.languages.registerFoldingRangeProvider(selector, {
       provideFoldingRanges(document) {
         return parseSections(document)
@@ -76,8 +226,9 @@ function activate(context) {
       },
     }),
   );
+  refreshAll();
 }
 
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, hoverFor };

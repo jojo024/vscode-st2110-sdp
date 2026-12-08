@@ -1,8 +1,8 @@
 {
   "name": "st2110-sdp",
   "displayName": "SMPTE ST 2110 SDP",
-  "description": "Syntax highlighting, folding and outline for SDP files (RFC 4566 / 8866) with SMPTE ST 2110 / ST 2022-7 extensions.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, validation, hovers and outline for SMPTE ST 2110 / ST 2022-7 SDP files.",
+  "version": "0.2.0",
   "publisher": "jojo024",
   "license": "MIT",
   "icon": "icon.png",
@@ -18,7 +18,8 @@
     "vscode": "^1.75.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Linters"
   ],
   "keywords": [
     "sdp",
@@ -28,7 +29,11 @@
     "broadcast",
     "rtp",
     "ptp",
-    "nmos"
+    "nmos",
+    "validator",
+    "lint",
+    "2022-7",
+    "aes67"
   ],
   "main": "./src/extension.js",
   "activationEvents": [],
@@ -53,11 +58,44 @@
         "scopeName": "source.sdp",
         "path": "./syntaxes/sdp.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "ST 2110 SDP",
+      "properties": {
+        "st2110Sdp.validation.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check SDP files against RFC 8866 and SMPTE ST 2110 / ST 2022-7 rules and report problems."
+        },
+        "st2110Sdp.validation.ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Rule codes to ignore, e.g. `[\"SF03\", \"ST21-03\"]`. Each problem shows its code."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "st2110Sdp.ignoreRule",
+        "title": "Ignore SDP rule",
+        "category": "ST 2110 SDP"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "st2110Sdp.ignoreRule",
+          "when": "false"
+        }
+      ]
+    }
   },
   "scripts": {
     "build:grammar": "node scripts/build-grammar.js",
-    "test": "node test/grammar.test.js",
+    "test": "node test/grammar.test.js && node test/validator.test.js",
     "package": "vsce package"
   },
   "devDependencies": {

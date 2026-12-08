@@ -65,17 +65,17 @@ const expectations = [
   ['video-2022-7.sdp', '00-1D-C1-FF-FE-12-34-56', 'variable.other.constant.clock-identity'],
   ['video-2022-7.sdp', '127', 'constant.numeric.ptp-domain'],
   ['video-2022-7.sdp', 'direct', 'support.type.property-name.mediaclk'],
-  ['audio-anc.sdp', 'L24', 'support.type.encoding'],
-  ['audio-anc.sdp', '8', 'constant.numeric.channels'],
-  ['audio-anc.sdp', 'SMPTE2110', 'constant.language.st2110'],
-  ['audio-anc.sdp', '51', 'constant.language.channel-group'],
-  ['audio-anc.sdp', '0.125', 'constant.numeric'],
-  ['audio-anc.sdp', '0x41', 'constant.numeric.hex'],
-  ['audio-anc.sdp', '30000', 'constant.numeric'],
-  ['audio-anc.sdp', 'traceable', 'constant.language.traceable'],
-  ['audio-anc.sdp', 'localmac', 'support.type.property-name.clock-source'],
-  ['audio-anc.sdp', 'High444.12', 'string.unquoted.value'],
-  ['audio-anc.sdp', 'TP', 'support.type.property-name.st2110'],
+  ['*', 'L24', 'support.type.encoding'],
+  ['*', '8', 'constant.numeric.channels'],
+  ['*', 'SMPTE2110', 'constant.language.st2110'],
+  ['*', '51', 'constant.language.channel-group'],
+  ['*', '116000', 'constant.numeric.bandwidth'],
+  ['*', '0x41', 'constant.numeric.hex'],
+  ['*', '30000', 'constant.numeric'],
+  ['*', 'traceable', 'constant.language.traceable'],
+  ['*', 'localmac', 'support.type.property-name.clock-source'],
+  ['*', 'High444.12', 'string.unquoted.value'],
+  ['*', 'TP', 'support.type.property-name.st2110'],
 ];
 
 (async () => {
@@ -94,7 +94,7 @@ const expectations = [
 
   let failed = 0;
   for (const [file, text, scope] of expectations) {
-    const tok = files[file].find((t) => t.text === text);
+    const tok = (file === '*' ? Object.values(files).flat() : files[file]).find((t) => t.text === text);
     try {
       assert(tok, `token ${JSON.stringify(text)} not found`);
       assert(tok.scope.startsWith(scope), `got ${tok.scope}`);
