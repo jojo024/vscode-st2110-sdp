@@ -1,6 +1,6 @@
 'use strict';
 const vscode = require('vscode');
-const { validate, parseParams } = require('./validator');
+const { validate, parseParams, splitByEssence } = require('./validator');
 const spec = require('./spec');
 
 const SOURCE = 'ST 2110 SDP';
@@ -78,9 +78,16 @@ function refresh(document, collection) {
     const diag = new vscode.Diagnostic(new vscode.Range(d.line, d.start, d.line, d.end), d.message, SEVERITY[d.severity]);
     diag.code = d.code;
     diag.source = SOURCE;
+    if (d.related) {
+      diag.relatedInformation = d.related.map((r) => new vscode.DiagnosticRelatedInformation(
+        new vscode.Location(document.uri, new vscode.Range(r.line, r.start, r.line, r.end)), r.message));
+    }
     return diag;
   }));
 }
+
+/** Rules whose cure is one SDP file per essence. */
+const SPLIT_CODES = new Set(['ST10-34', 'DUP02']);
 
 const codeActionProvider = {
   provideCodeActions(document, range, context) {
@@ -93,11 +100,22 @@ const codeActionProvider = {
       if (issue && issue.fix) {
         const action = new vscode.CodeAction(issue.fix.title, vscode.CodeActionKind.QuickFix);
         action.edit = new vscode.WorkspaceEdit();
-        action.edit.replace(document.uri, new vscode.Range(issue.line, issue.fix.start, issue.line, issue.fix.end), issue.fix.text);
+        const edits = issue.fix.edits || [{ line: issue.line, start: issue.fix.start, end: issue.fix.end, text: issue.fix.text }];
+        for (const e of edits) {
+          const end = e.endLine !== undefined ? e.endLine : e.line;
+          action.edit.replace(document.uri, document.validateRange(new vscode.Range(e.line, e.start, end, e.end)), e.text);
+        }
         action.diagnostics = [diag];
-        action.isPreferred = true;
+        action.isPreferred = issue.fix.preferred !== false;
         actions.push(action);
       }
+    }
+    const splittable = ours.filter((d) => SPLIT_CODES.has(d.code));
+    if (splittable.length && splitByEssence(document.getText()).length > 1) {
+      const action = new vscode.CodeAction('Split into one SDP file per essence', vscode.CodeActionKind.QuickFix);
+      action.command = { command: 'st2110Sdp.splitByEssence', title: action.title, arguments: [document.uri] };
+      action.diagnostics = splittable;
+      actions.unshift(action); // the usual cure, so offer it first
     }
     for (const code of new Set(ours.map((d) => d.code))) {
       const action = new vscode.CodeAction(`Ignore rule ${code} in settings`, vscode.CodeActionKind.QuickFix);
@@ -164,6 +182,42 @@ function hoverFor(line, ch) {
   return undefined;
 }
 
+// ------------------------------------------------------------------ split
+
+/**
+ * Opens one new, unsaved SDP editor per essence. When the source is a file, each one is named after it
+ * (e.g. "sender-video.sdp" next to "sender.sdp") so Save puts it in the same folder.
+ */
+async function splitCommand(uri) {
+  const document = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
+  if (!document || document.languageId !== 'sdp') {
+    vscode.window.showWarningMessage('Open an SDP file to split it.');
+    return;
+  }
+  const parts = splitByEssence(document.getText());
+  if (parts.length < 2) {
+    vscode.window.showInformationMessage('This SDP describes only one essence; there is nothing to split.');
+    return;
+  }
+  for (const part of parts) {
+    let doc;
+    if (document.uri.scheme === 'file') {
+      const target = vscode.Uri.file(document.uri.fsPath.replace(/(\.sdp)?$/i, `-${part.label}.sdp`));
+      const exists = await vscode.workspace.fs.stat(target).then(() => true, () => false);
+      if (!exists) {
+        doc = await vscode.workspace.openTextDocument(target.with({ scheme: 'untitled' }));
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(doc.uri, doc.validateRange(new vscode.Range(0, 0, doc.lineCount, 0)), part.text);
+        await vscode.workspace.applyEdit(edit);
+      }
+    }
+    if (!doc) doc = await vscode.workspace.openTextDocument({ language: 'sdp', content: part.text });
+    await vscode.window.showTextDocument(doc, { preview: false });
+  }
+  vscode.window.showInformationMessage(
+    `Split into ${parts.length} SDP files: ${parts.map((p) => p.description).join(', ')}. They are not saved yet: check each one, then save it.`);
+}
+
 // ------------------------------------------------------------------ activate
 
 function activate(context) {
@@ -191,6 +245,8 @@ function activate(context) {
       await c.update('ignore', [...list], vscode.ConfigurationTarget.Global);
       vscode.window.showInformationMessage(`SDP rule ${code} is now ignored. Remove it from "st2110Sdp.validation.ignore" in settings to re-enable it.`);
     }),
+
+    vscode.commands.registerCommand('st2110Sdp.splitByEssence', splitCommand),
 
     vscode.languages.registerCodeActionsProvider(selector, codeActionProvider, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
 

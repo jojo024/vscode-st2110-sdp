@@ -2,9 +2,12 @@
 // SDP validator for RFC 8866 structure and SMPTE ST 2110 / ST 2022-7 signalling.
 // Pure JavaScript (no VS Code dependency) so it can be unit tested and reused.
 //
-// validate(text) -> [{ line, start, end, severity, code, message, fix? }]
+// validate(text) -> [{ line, start, end, severity, code, message, fix?, related? }]
 //   line/start/end are 0-based (end exclusive); severity is 'error' | 'warning' | 'info' | 'hint';
-//   fix = { title, start, end, text } replaces [start, end) on the same line.
+//   fix = { title, start, end, text } replaces [start, end) on the same line, or
+//   fix = { title, edits: [{ line, start, endLine?, end, text }] } for edits on several lines;
+//   fix.preferred === false marks a fix that is a reasonable guess rather than the certain correction;
+//   related = [{ line, start, end, message }] points at other lines that explain the problem.
 
 const { VIDEO_PARAMS, JXSV, ENCODINGS, AUDIO_RATES, channelGroup } = require('./spec');
 
@@ -52,6 +55,62 @@ function suggest(value, candidates) {
     if (dist < bestD) { best = c; bestD = dist; }
   }
   return bestD <= Math.min(2, Math.floor(value.length / 3)) ? best : undefined;
+}
+
+/** Edit that deletes line n (with its line break). */
+function deleteLineEdit(lines, n) {
+  if (n + 1 < lines.length || n === 0) return { line: n, start: 0, endLine: n + 1, end: 0, text: '' };
+  return { line: n - 1, start: lines[n - 1].text.length, endLine: n, end: lines[n].text.length, text: '' };
+}
+/** Edit that inserts a new line before line n. */
+const insertBeforeEdit = (n, text) => ({ line: n, start: 0, end: 0, text: `${text}\n` });
+/** Edit that inserts a new line after line l. */
+const insertAfterEdit = (l, text) => ({ line: l.n, start: l.text.length, end: l.text.length, text: `\n${text}` });
+
+/** Edit that removes one fmtp parameter, its ";" and the following space. */
+function removeParamEdit(lineText, n, p) {
+  let start = p.keyStart, end = p.valEnd !== undefined ? p.valEnd : p.keyEnd;
+  if (lineText[end] === ';') end++;
+  else while (start > 0 && /[;\s]/.test(lineText[start - 1])) start--; // last parameter: drop the separator before it
+  while (lineText[end] === ' ') end++;
+  return { line: n, start, end, text: '' };
+}
+
+/**
+ * Works out which ST 2110 format an rtpmap encoding name stands for.
+ * Exact names are used as they are; otherwise a case-only difference, a name containing "raw",
+ * or tell-tale fmtp parameters give a guess so the rest of the stream can still be checked.
+ */
+function resolveEncoding(name, fmtpKeys) {
+  if (!name) return undefined;
+  if (ENCODINGS[name]) return { name, how: 'exact' };
+  const ci = Object.keys(ENCODINGS).find((k) => k.toLowerCase() === name.toLowerCase());
+  if (ci) return { name: ci, how: 'case' };
+  const keys = new Set(fmtpKeys.map((k) => k.toLowerCase()));
+  if (keys.has('packetmode') || keys.has('profile')) return { name: 'jxsv', how: 'guess', why: 'the fmtp parameters (packetmode, profile, …) describe JPEG XS' };
+  if (keys.has('sampling') && (keys.has('width') || keys.has('depth'))) return { name: 'raw', how: 'guess', why: 'the fmtp parameters (sampling, depth, width, …) describe uncompressed ST 2110-20 video' };
+  if (/raw/i.test(name)) return { name: 'raw', how: 'guess', why: 'the name contains "raw"' };
+  if (keys.has('did_sdid') || keys.has('vpid_code')) return { name: 'smpte291', how: 'guess', why: 'the fmtp parameters (DID_SDID, VPID_Code) describe ST 2110-40 ancillary data' };
+  return undefined;
+}
+
+const ESSENCE_LABEL = { raw: 'video', jxsv: 'jpeg-xs', smpte291: 'anc', L16: 'audio', L24: 'audio', AM824: 'aes3' };
+const ESSENCE_TEXT = { raw: 'ST 2110-20 video', jxsv: 'ST 2110-22 JPEG XS video', smpte291: 'ST 2110-40 ANC', L16: 'ST 2110-30 audio', L24: 'ST 2110-30 audio', AM824: 'ST 2110-31 AES3 audio' };
+
+/** Which essence a parsed media section carries: { key, label, text }. Works on the output of parse(). */
+function mediaEssence(md) {
+  const [type = '?', , , pt] = (md.mLine.value || '').split(/\s+/);
+  const rtp = md.attrs.find((a) => a.name === 'rtpmap' && (a.value || '').split(/\s+/)[0] === pt);
+  const fmtp = md.attrs.find((a) => a.name === 'fmtp' && (a.value || '').split(/\s+/)[0] === pt);
+  const encName = rtp ? ((rtp.value || '').split(/\s+/)[1] || '').split('/')[0] : '';
+  const keys = fmtp ? parseParams((fmtp.value || '').replace(/^\d+\s*/, ''), 0).map((p) => p.key) : [];
+  const res = resolveEncoding(encName, keys);
+  const enc = res ? res.name : encName.toLowerCase();
+  return {
+    key: `${type}|${enc}`,
+    label: (res && ESSENCE_LABEL[res.name]) || type,
+    text: (res && ESSENCE_TEXT[res.name]) || `${type}${encName ? ` ${encName}` : ''}`,
+  };
 }
 
 /** Splits "k=v; flag; k2=v2;" into params with column positions (offset = column of text[0]). */
@@ -117,13 +176,14 @@ function parse(text) {
 
 function validate(text) {
   const diags = [];
-  const add = (line, start, end, severity, code, message, fix) => {
-    diags.push({ line, start, end: Math.max(end, start + 1), severity, code, message, ...(fix ? { fix } : {}) });
+  const add = (line, start, end, severity, code, message, fix, related) => {
+    diags.push({ line, start, end: Math.max(end, start + 1), severity, code, message, ...(fix ? { fix } : {}), ...(related ? { related } : {}) });
   };
-  const wholeLine = (l, severity, code, message, fix) => add(l.n, 0, l.text.length, severity, code, message, fix);
+  const wholeLine = (l, severity, code, message, fix, related) => add(l.n, 0, l.text.length, severity, code, message, fix, related);
 
   const { lines, session, media } = parse(text);
   if (!lines.length) return diags;
+  for (const md of media) md.docLines = lines;
 
   // ---- RFC 8866 §5: line syntax, field order, required fields
   let inMedia = false, lastRank = -1, lastType = null;
@@ -186,6 +246,15 @@ function validate(text) {
   for (const l of lines) {
     if (l.type === 't' && !/^\d+ \d+$/.test(l.value)) {
       wholeLine(l, 'error', 'SDP012', 'Timing must be "t=<start> <stop>" (NTP seconds); ST 2110 uses "t=0 0" (RFC 8866 §5.9).');
+    }
+    if (l.type === 's' && l.value === '') {
+      wholeLine(l, 'error', 'SDP014', 'The session name must not be empty (RFC 8866 §5.3). Give the sender a name, or write "s= " (a single space) if it has none.',
+        { title: 'Use "s= " (no name)', start: 2, end: 2, text: ' ' });
+    }
+    if ('iuep'.includes(l.type) && l.value !== null && l.value.trim() === '' && !l.malformed) {
+      const what = { i: 'information', u: 'URI', e: 'email', p: 'phone' }[l.type];
+      wholeLine(l, 'error', 'SDP014', `"${l.type}=" (${what}) has no value; an empty "${l.type}=" line is not valid SDP (RFC 8866 §5). Some parsers reject the whole file. Fill it in or delete the line.`,
+        { title: `Delete the empty "${l.type}=" line`, edits: [deleteLineEdit(lines, l.n)] });
     }
     if (l.type === 'b' && !/^[A-Za-z0-9-]+:\d+$/.test(l.value)) {
       wholeLine(l, 'error', 'SDP013', 'Bandwidth must be "b=<type>:<kbit/s>", e.g. "b=AS:200000" (RFC 8866 §5.8).');
@@ -266,11 +335,19 @@ function validate(text) {
       if (a.name === 'group') {
         wholeLine(a.line, 'error', 'SDP031', '"a=group" is a session-level attribute; move it above the first "m=" line (RFC 5888).');
       } else if (a.name === 'rtpmap') {
-        const r = /^(\d+) ([^/\s]+)\/(\d+)(?:\/(\d+))?$/.exec(v);
-        if (!r) { wholeLine(a.line, 'error', 'SDP043', 'rtpmap must be "a=rtpmap:<pt> <encoding>/<clock rate>[/<channels>]" (RFC 8866 §6.6).'); continue; }
+        let r = /^(\d+) ([^/\s]+)\/(\d+)(?:\/(\d+))?$/.exec(v);
+        let problem;
+        if (!r) {
+          // Keep enough of a broken rtpmap to say exactly what is wrong and to go on checking the stream.
+          r = /^(\d+) +([^/\s]+)(?:\/(\d*))?(?:\/(\d*))?$/.exec(v);
+          if (!r) { wholeLine(a.line, 'error', 'SDP043', 'rtpmap must be "a=rtpmap:<pt> <encoding>/<clock rate>[/<channels>]", e.g. "a=rtpmap:96 raw/90000" (RFC 8866 §6.6).'); continue; }
+          problem = r[3] ? 'syntax' : 'clock';
+        }
         const pt = r[1];
+        const encStart = a.line.text.indexOf(r[2], a.valueStart + pt.length);
+        const tokenEnd = a.line.text.length;
         if (md.rtpmap[pt]) wholeLine(a.line, 'error', 'SDP044', `Duplicate rtpmap for payload type ${pt}.`);
-        else md.rtpmap[pt] = { encoding: r[2], clock: r[3], channels: r[4], attr: a };
+        else md.rtpmap[pt] = { encoding: r[2], clock: r[3] || undefined, channels: r[4] || undefined, attr: a, encStart, tokenEnd, problem };
         if (!md.fmts.includes(pt)) {
           add(a.line.n, a.valueStart, a.valueStart + pt.length, 'error', 'SDP045', `Payload type ${pt} is not listed on the "m=" line (${md.fmts.join(' ')}).`);
         }
@@ -286,7 +363,7 @@ function validate(text) {
         }
       } else if (a.name === 'mid') {
         if (counts.mid > 1) wholeLine(a.line, 'error', 'DUP01', 'A media section can only have one "a=mid" (RFC 5888).');
-        else if (mids.has(v)) add(a.line.n, a.valueStart, a.line.text.length, 'error', 'DUP02', `Media ID "${v}" is already used by stream ${mids.get(v).index}; mids must be unique (RFC 5888).`);
+        else if (mids.has(v)) md.dupMid = { attr: a, first: mids.get(v) }; // reported in checkDuplication
         else { mids.set(v, md); md.mid = v; }
       } else if (a.name === 'ptime' || a.name === 'maxptime') {
         if (!/^\d+(\.\d+)?$/.test(v)) add(a.line.n, a.valueStart, a.line.text.length, 'error', 'SDP048', `"${a.name}" must be a number of milliseconds, e.g. 1 or 0.125.`);
@@ -317,14 +394,22 @@ function validate(text) {
     }
 
     const pt = md.fmts[0];
-    const rtpmap = md.rtpmap[pt];
-    const enc = rtpmap && ENCODINGS[rtpmap.encoding];
-    if (!enc) continue; // not an ST 2110 payload: only the generic RFC checks apply
-    md.enc = enc;
     const fmtp = md.fmtp[pt];
+    for (const [p, r] of Object.entries(md.rtpmap)) {
+      const f = md.fmtp[p];
+      r.resolved = resolveEncoding(r.encoding, f ? f.params.map((x) => x.key) : []);
+      checkRtpmapName(r, wholeLine, add);
+    }
+    const written = md.rtpmap[pt];
+    const enc = written && written.resolved && ENCODINGS[written.resolved.name];
+    if (!enc) continue; // not an ST 2110 payload: only the generic RFC checks apply
+    if (enc.kind === 'audio' && !written.clock) continue; // no sample rate to check against
+    // Check the rest of the stream as the format the rtpmap was meant to name.
+    const rtpmap = { ...written, encoding: written.resolved.name, clock: written.clock || String(enc.clock) };
+    md.enc = enc;
+    md.encoding = rtpmap.encoding;
     const ra = rtpmap.attr;
-    const encStart = ra.valueStart + pt.length + 1;
-    const clockStart = encStart + rtpmap.encoding.length + 1;
+    const clockStart = written.encStart + written.encoding.length + 1;
 
     if (!(+pt >= 96 && +pt <= 127)) {
       const c = fmtCol(pt);
@@ -338,12 +423,12 @@ function validate(text) {
     if (md.proto !== 'RTP/AVP' && md.proto !== 'RTP/SAVP') {
       add(ml.n, protoStart, protoStart + md.proto.length, 'error', 'ST10-04', 'ST 2110 streams use the "RTP/AVP" protocol (ST 2110-10 §6.2).');
     }
-    if (enc.clock && rtpmap.clock !== String(enc.clock)) {
+    if (enc.clock && written.clock && rtpmap.clock !== String(enc.clock)) {
       add(ra.line.n, clockStart, clockStart + rtpmap.clock.length, 'error', 'ST10-05', `"${rtpmap.encoding}" must use a ${enc.clock} Hz RTP clock (${enc.std}).`,
         { title: `Set clock rate to ${enc.clock}`, start: clockStart, end: clockStart + rtpmap.clock.length, text: String(enc.clock) });
     }
 
-    checkClocks(md, session, wholeLine, add);
+    checkClocks(md, session, media, wholeLine, add);
     checkSourceFilter(md, add);
 
     if (rtpmap.encoding === 'raw') checkVideo(md, fmtp, wholeLine, add);
@@ -371,24 +456,94 @@ function validate(text) {
   return diags;
 }
 
+// ---------------------------------------------------------------- rtpmap encoding names
+
+const ENCODING_LIST = 'raw (ST 2110-20), jxsv (ST 2110-22), L16 / L24 (ST 2110-30), AM824 (ST 2110-31), smpte291 (ST 2110-40)';
+
+function checkRtpmapName(r, wholeLine, add) {
+  const n = r.attr.line.n;
+  const res = r.resolved;
+  const enc = res && ENCODINGS[res.name];
+  const vc2 = /2042|vc-?2/i.test(r.encoding)
+    ? ' (ST 2042 is VC-2 compression. If the sender really sends VC-2, its RTP format is RFC 8450 "vc2/90000", which is not part of ST 2110.)' : '';
+  const clockMissing = r.problem === 'clock';
+  // The corrected "<encoding>/<clock>[/<channels>]" token, when we know enough to write it.
+  const fixed = enc && (enc.clock || r.clock)
+    ? `${res.name}/${r.clock || enc.clock}${r.channels ? `/${r.channels}` : ''}` : undefined;
+  const fix = (title) => fixed && { title, start: r.encStart, end: r.tokenEnd, text: fixed };
+
+  if (!res) {
+    if (clockMissing) {
+      add(n, r.encStart, r.tokenEnd, 'error', 'SDP043', `The clock rate is missing: rtpmap must be "a=rtpmap:<pt> <encoding>/<clock rate>[/<channels>]" (RFC 8866 §6.6).`);
+    } else if (r.problem) {
+      wholeLine(r.attr.line, 'error', 'SDP043', 'rtpmap must be "a=rtpmap:<pt> <encoding>/<clock rate>[/<channels>]" with single spaces (RFC 8866 §6.6).');
+    }
+    add(n, r.encStart, r.encStart + r.encoding.length, 'info', 'ST10-08',
+      `"${r.encoding}" is not an ST 2110 encoding name, so only the generic SDP checks apply to this stream. ST 2110 uses ${ENCODING_LIST}.${vc2}`);
+    return;
+  }
+  if (res.how === 'guess') {
+    add(n, r.encStart, r.tokenEnd, 'error', 'ST10-07',
+      `"${r.encoding}" is not an ST 2110 encoding name${clockMissing ? ' and the clock rate is missing' : ''}. ${res.why[0].toUpperCase()}${res.why.slice(1)}, `
+      + `which is written "${fixed}".${vc2} The other checks on this stream assume ${fixed}.`,
+      fix(`Change to "${fixed}"`));
+    return;
+  }
+  if (res.how === 'case') {
+    add(n, r.encStart, clockMissing ? r.tokenEnd : r.encStart + r.encoding.length, clockMissing ? 'error' : 'warning', 'ST10-07',
+      `Write the encoding name as "${res.name}"${clockMissing ? ' and add the clock rate' : ''}. Names are case-insensitive in RFC 4855, but many ST 2110 receivers compare them exactly.`,
+      clockMissing ? fix(`Change to "${fixed}"`) : { title: `Change to "${res.name}"`, start: r.encStart, end: r.encStart + r.encoding.length, text: res.name });
+    return;
+  }
+  if (clockMissing) {
+    add(n, r.encStart, r.tokenEnd, 'error', 'SDP043',
+      enc.clock ? `The clock rate is missing: ${enc.std} needs "${fixed}" (RFC 8866 §6.6).`
+        : `The sample rate and channel count are missing, e.g. "${res.name}/48000/2" (RFC 8866 §6.6, ST 2110-30 §6.1).`,
+      fix(`Change to "${fixed}"`));
+  } else if (r.problem) {
+    wholeLine(r.attr.line, 'error', 'SDP043', 'rtpmap must be "a=rtpmap:<pt> <encoding>/<clock rate>[/<channels>]" with single spaces (RFC 8866 §6.6).');
+  }
+}
+
 // ---------------------------------------------------------------- ST 2110-10 clocks
 
-function checkClocks(md, session, wholeLine, add) {
+/** Edit that adds an attribute line to a media section: before the attributes that normally follow it, else at the end. */
+function addAttrEdit(md, text, before) {
+  const next = md.attrs.find((a) => before.includes(a.name));
+  if (next) return insertBeforeEdit(next.line.n, text);
+  const last = [...md.lines].reverse().find((l) => l.text.trim() !== '');
+  return insertAfterEdit(last, text);
+}
+
+function checkClocks(md, session, media, wholeLine, add) {
   const find = (attrs, name) => attrs.filter((a) => a.name === name);
   const refclks = find(md.attrs, 'ts-refclk');
   const mediaclks = find(md.attrs, 'mediaclk');
   if (!refclks.length) {
-    if (find(session.attrs, 'ts-refclk').length) {
-      wholeLine(md.mLine, 'warning', 'ST10-10', 'ST 2110-10 §8.2 requires "a=ts-refclk" at media level; it is only given at session level.');
+    const sessionClk = find(session.attrs, 'ts-refclk')[0];
+    // A PTP clock used by another stream of the same sender is the most likely right answer.
+    const sibling = media.map((m) => ({ m, a: m.attrs.find((a) => a.name === 'ts-refclk' && (a.value || '').startsWith('ptp=')) })).find((x) => x.a);
+    const copy = sessionClk || (sibling && sibling.a);
+    const line = copy ? `a=ts-refclk:${copy.value}` : 'a=ts-refclk:ptp=IEEE1588-2008:traceable';
+    const fix = {
+      title: copy ? `Add "${line}" (${sessionClk ? 'from the session level' : `as on stream ${sibling.m.index}`})` : `Add "${line}" (then put in the real clock)`,
+      edits: [addAttrEdit(md, line, ['mediaclk', 'mid'])],
+      preferred: !!sessionClk,
+    };
+    if (sessionClk) {
+      wholeLine(md.mLine, 'warning', 'ST10-10', 'ST 2110-10 §8.2 requires "a=ts-refclk" at media level; it is only given at session level.', fix);
     } else {
-      wholeLine(md.mLine, 'error', 'ST10-11', 'Missing "a=ts-refclk" (reference clock), required by ST 2110-10 §8.2, e.g. "a=ts-refclk:ptp=IEEE1588-2008:<GM-ID>:<domain>".');
+      wholeLine(md.mLine, 'error', 'ST10-11', 'Missing "a=ts-refclk" (reference clock), required by ST 2110-10 §8.2. Use the PTP grandmaster the sender is locked to, '
+        + '"ptp=IEEE1588-2008:<GM-ID>:<domain>" (e.g. "ptp=IEEE1588-2008:00-1D-C1-FF-FE-12-34-56:127"), "ptp=IEEE1588-2008:traceable" if it is locked to a traceable PTP source, '
+        + 'or "localmac=<MAC of the sending NIC>" if it is free-running.', fix);
     }
   }
   if (!mediaclks.length) {
+    const fix = { title: 'Add "a=mediaclk:direct=0"', edits: [addAttrEdit(md, 'a=mediaclk:direct=0', ['ts-refclk', 'mid'])] };
     if (find(session.attrs, 'mediaclk').length) {
-      wholeLine(md.mLine, 'warning', 'ST10-12', 'ST 2110-10 §8.1 requires "a=mediaclk" at media level; it is only given at session level.');
+      wholeLine(md.mLine, 'warning', 'ST10-12', 'ST 2110-10 §8.1 requires "a=mediaclk" at media level; it is only given at session level.', fix);
     } else {
-      wholeLine(md.mLine, 'error', 'ST10-13', 'Missing "a=mediaclk:direct=0", required by ST 2110-10 §8.1.');
+      wholeLine(md.mLine, 'error', 'ST10-13', 'Missing "a=mediaclk:direct=0", required by ST 2110-10 §8.1: the RTP clock counts from the PTP epoch with no offset.', fix);
     }
   }
 
@@ -535,7 +690,7 @@ function checkVideo(md, fmtp, wholeLine, add) {
           { title: `Change to "${s}"`, start: p.keyStart, end: p.keyEnd, text: s });
         if (!(s in params)) params[s] = { ...p, key: s };
       } else {
-        add(n, p.keyStart, p.keyEnd, 'hint', 'ST20-03', `"${p.key}" is not an ST 2110-20 / -21 parameter (vendor extension?).`);
+        add(n, p.keyStart, p.keyEnd, 'hint', 'ST20-03', `"${p.key}" is not an ST 2110-20 / -21 parameter (vendor extension?). Receivers ignore it.`);
       }
       continue;
     }
@@ -583,14 +738,22 @@ function checkVideo(md, fmtp, wholeLine, add) {
 
   const fmtpName = { start: 2, end: 6 }; // "fmtp" on the a= line
   const missing = known.filter((k) => VIDEO_PARAMS[k].required && !(k in params));
+  const needs2022 = ['colorimetry', 'TCS'].map((k) => params[k] && params[k].value).find((v) => v === 'ALPHA' || v === 'ST2115LOGS3');
   if (missing.length) {
-    add(n, fmtpName.start, fmtpName.end, 'error', 'ST20-13', `Missing required ST 2110-20 parameter${missing.length > 1 ? 's' : ''}: ${missing.join(', ')} (ST 2110-20 §7.2).`);
+    const lineText = fmtp.attr.line.text;
+    // PM and SSN have a safe usual value; the others describe the picture and only the sender knows them.
+    const defaults = { PM: '2110GPM', SSN: needs2022 ? 'ST2110-20:2022' : 'ST2110-20:2017' };
+    const addable = missing.filter((k) => defaults[k]).map((k) => `${k}=${defaults[k]};`);
+    const end = lineText.trimEnd().length;
+    const sep = /;$/.test(lineText.trimEnd()) ? ' ' : '; ';
+    add(n, fmtpName.start, fmtpName.end, 'error', 'ST20-13',
+      `Missing required ST 2110-20 parameter${missing.length > 1 ? 's' : ''} (ST 2110-20 §7.2): ${missing.map((k) => MISSING_HELP[k] || k).join('; ')}.`,
+      addable.length ? { title: `Add ${addable.join(' ')}`, start: end, end, text: `${sep}${addable.join(' ')}` } : undefined);
   }
   if (!('TP' in params)) {
     add(n, fmtpName.start, fmtpName.end, 'warning', 'ST21-03', 'Missing "TP" (sender type: 2110TPN, 2110TPNL or 2110TPW), required for ST 2110-21 senders (ST 2110-21 §8.1).');
   }
   const ssn = params.SSN && params.SSN.value;
-  const needs2022 = ['colorimetry', 'TCS'].map((k) => params[k] && params[k].value).find((v) => v === 'ALPHA' || v === 'ST2115LOGS3');
   if (ssn === 'ST2110-20:2017' && needs2022) {
     add(n, params.SSN.valStart, params.SSN.valEnd, 'error', 'ST20-19', `"${needs2022}" was introduced in ST 2110-20:2022, so SSN must be "ST2110-20:2022".`,
       { title: 'Change to ST2110-20:2022', start: params.SSN.valStart, end: params.SSN.valEnd, text: 'ST2110-20:2022' });
@@ -620,6 +783,46 @@ function checkVideo(md, fmtp, wholeLine, add) {
   if ('interlace' in params && h && h % 2 && !('segmented' in params)) {
     add(n, params.height.valStart, params.height.valEnd, 'warning', 'ST20-18', 'Interlaced video normally has an even frame height (two equal fields).');
   }
+  checkVideoBandwidth(md, params, add);
+}
+
+const MISSING_HELP = {
+  sampling: 'sampling (colour sampling, e.g. YCbCr-4:2:2)',
+  depth: 'depth (bits per sample, e.g. 10)',
+  width: 'width (active pixels per line, e.g. 1920)',
+  height: 'height (active lines per frame, e.g. 1080)',
+  exactframerate: 'exactframerate (frames per second, e.g. 25 or 30000/1001)',
+  colorimetry: 'colorimetry (e.g. BT709)',
+  PM: 'PM (packing mode: 2110GPM, or 2110BPM if the sender uses block packing)',
+  SSN: 'SSN (edition of ST 2110-20 the stream follows: ST2110-20:2017)',
+};
+
+/** Samples per pixel for each sampling structure. */
+const SAMPLES_PER_PIXEL = { '4:4:4': 3, '4:2:2': 2, '4:2:0': 1.5 };
+
+/** b=AS must leave room for the uncompressed picture: anything lower means the numbers do not describe the same stream. */
+function checkVideoBandwidth(md, params, add) {
+  const b = md.lines.find((l) => l.type === 'b' && /^AS:\d+$/.test(l.value));
+  const get = (k) => params[k] && params[k].value;
+  const sampling = get('sampling'), depth = get('depth'), w = +get('width'), h = +get('height');
+  const fr = /^([1-9]\d*)(?:\/([1-9]\d*))?$/.exec(get('exactframerate') || '');
+  if (!b || !sampling || !depth || !w || !h || !fr) return;
+  const spp = sampling === 'KEY' ? 1 : ['RGB', 'XYZ'].includes(sampling) ? 3 : SAMPLES_PER_PIXEL[sampling.slice(-5)];
+  const bits = parseInt(depth, 10);
+  if (!spp || !bits) return;
+  const fps = +fr[1] / (fr[2] ? +fr[2] : 1);
+  const payloadKbps = (w * h * spp * bits * fps) / 1000;
+  const declared = +b.value.slice(3);
+  if (declared >= payloadKbps * 0.98) return;
+  const suggested = Math.ceil((payloadKbps * 1.05) / 1000) * 1000; // about 5 % for RTP/UDP/IP headers
+  const mbps = (k) => (k >= 1e6 ? `${(k / 1e6).toFixed(2)} Gbit/s` : `${Math.round(k / 1000)} Mbit/s`);
+  const fpsText = Number.isInteger(fps) ? String(fps) : fps.toFixed(2);
+  const s = 2 + 3; // after "b=AS:"
+  add(b.n, s, b.text.length, 'warning', 'ST20-21',
+    `b=AS:${declared} (${mbps(declared)}) is less than the uncompressed picture alone: ${w}×${h} ${sampling} ${bits}-bit at ${fpsText} fps is about ${mbps(payloadKbps)} before packet headers. `
+    + 'Either the bandwidth is wrong (receivers and network controllers use it to reserve capacity), or the stream is compressed and is not ST 2110-20 "raw" video. '
+    + `With about 5 % for RTP/UDP/IP headers, b=AS:${suggested} would fit.`,
+    { title: `Change to b=AS:${suggested}`, start: s, end: b.text.length, text: String(suggested), preferred: false });
 }
 
 // ---------------------------------------------------------------- ST 2110-30 / -31 audio
@@ -676,6 +879,21 @@ function checkAudio(md, rtpmap, fmtp, clockStart, wholeLine, add) {
     }
   }
 
+  const fc = md.attrs.find((a) => a.name === 'framecount');
+  if (fc) {
+    const rate = +rtpmap.clock;
+    const expected = ptimeAttr && /^\d+(\.\d+)?$/.test(ptimeAttr.value) && AUDIO_RATES.includes(rtpmap.clock)
+      ? Math.round((+ptimeAttr.value * rate) / 1000) : undefined;
+    const del = { title: 'Delete "a=framecount"', edits: [deleteLineEdit(md.docLines, fc.line.n)] };
+    const what = 'a=framecount is not part of ST 2110-30, AES67 or RFC 8866 (some RAVENNA devices add it); ST 2110 receivers take the packet size from a=ptime';
+    if (expected !== undefined && /^\d+$/.test(fc.value || '') && +fc.value !== expected) {
+      add(fc.line.n, fc.valueStart, fc.line.text.length, 'warning', 'ST30-12',
+        `a=framecount:${fc.value} does not match a=ptime:${ptimeAttr.value}, which gives ${expected} samples per packet at ${rate} Hz. ${what}, so correct or delete it.`, del);
+    } else {
+      add(fc.line.n, 0, fc.line.text.length, 'info', 'ST30-12', `${what}${expected !== undefined ? ` (${expected} samples per packet here)` : ''}. It does no harm, but it is not needed.`, del);
+    }
+  }
+
   if (fmtp) {
     const co = fmtp.params.find((p) => p.key === 'channel-order');
     if (co && co.value) {
@@ -704,10 +922,25 @@ function checkAudio(md, rtpmap, fmtp, clockStart, wholeLine, add) {
 
 // ---------------------------------------------------------------- ST 2110-40 ancillary data
 
+const ANC_PARAMS = new Set(['DID_SDID', 'VPID_Code', 'SSN', 'TM', 'exactframerate', 'interlace', 'segmented', 'MAXUDP', 'TSMODE', 'TSDELAY', 'TP', 'TROFF']);
+
 function checkAnc(fmtp, add) {
   if (!fmtp) return;
   const n = fmtp.attr.line.n;
+  const lineText = fmtp.attr.line.text;
   for (const p of fmtp.params) {
+    if (!ANC_PARAMS.has(p.key)) {
+      const s = suggest(p.key, [...ANC_PARAMS]);
+      if (s) {
+        add(n, p.keyStart, p.keyEnd, 'warning', 'ST40-07', `Unknown parameter "${p.key}". Did you mean "${s}"?`, { title: `Change to "${s}"`, start: p.keyStart, end: p.keyEnd, text: s });
+      } else {
+        const picture = ['width', 'height', 'sampling', 'depth', 'colorimetry'].includes(p.key);
+        add(n, p.keyStart, p.valEnd !== undefined ? p.valEnd : p.keyEnd, picture ? 'info' : 'hint', 'ST40-07',
+          picture ? `"${p.key}" describes a picture, but this is an ANC data stream (smpte291): ST 2110-40 and RFC 8331 do not define it and receivers ignore it. Delete it.`
+            : `"${p.key}" is not an ST 2110-40 / RFC 8331 parameter (vendor extension?). Receivers ignore it.`,
+          picture ? { title: `Delete "${p.key}"`, edits: [removeParamEdit(lineText, n, p)] } : undefined);
+      }
+    }
     if (p.key === 'DID_SDID' && !/^\{0x[0-9A-Fa-f]{1,2},0x[0-9A-Fa-f]{1,2}\}$/.test(p.value || '')) {
       add(n, p.valStart || p.keyStart, p.valEnd || p.keyEnd, 'error', 'ST40-01', 'DID_SDID must be "{0xDID,0xSDID}", e.g. "{0x41,0x01}" (ST 2110-40).');
     }
@@ -720,6 +953,28 @@ function checkAnc(fmtp, add) {
 // ---------------------------------------------------------------- ST 2022-7 duplication (RFC 7104)
 
 function checkDuplication(session, media, mids, wholeLine, add) {
+  const dups = media.filter((m) => m.dupMid);
+  const crossEssence = dups.some((m) => mediaEssence(m).key !== mediaEssence(m.dupMid.first).key);
+  const uniqueFix = crossEssence ? uniqueMidsFix(session, media) : undefined;
+  const groupLine = session.attrs.find((a) => a.name === 'group' && /^DUP /.test(a.value || ''));
+  for (const m of dups) {
+    const { attr, first } = m.dupMid;
+    const v = attr.value || '';
+    const firstMid = first.attrs.find((a) => a.name === 'mid');
+    const e1 = mediaEssence(first), e2 = mediaEssence(m);
+    const related = [{ line: firstMid.line.n, start: firstMid.valueStart, end: firstMid.line.text.length, message: `"a=mid:${v}" is first used here, by stream ${first.index} (${e1.text}).` }];
+    if (e1.key !== e2.key) {
+      add(attr.line.n, attr.valueStart, attr.line.text.length, 'error', 'DUP02',
+        `Media ID "${v}" is already used by stream ${first.index} (${e1.text}); this is stream ${m.index} (${e2.text}). `
+        + `mids must be unique within a file (RFC 5888), so ${groupLine ? `"${groupLine.line.text}"` : 'a DUP group'} cannot tell which streams are ST 2022-7 copies of each other. `
+        + 'This file bundles several essences that reuse the same mids. Either split it into one SDP file per essence (one sender per file, as ST 2110 and NMOS IS-05 expect), '
+        + 'or give each essence its own mids and its own "a=group:DUP" line.', uniqueFix, related);
+    } else {
+      add(attr.line.n, attr.valueStart, attr.line.text.length, 'error', 'DUP02',
+        `Media ID "${v}" is already used by stream ${first.index}; mids must be unique within a file (RFC 5888). Give this stream its own mid.`, undefined, related);
+    }
+  }
+
   const groupedTogether = new Set();
   for (const a of session.attrs.filter((x) => x.name === 'group')) {
     const v = a.value || '';
@@ -894,21 +1149,104 @@ function checkAncSsn(fmtp, wholeLine, add) {
     if (!exactframerate) add(n, SSN.valStart, SSN.valEnd, 'error', 'ST40-06', `With ${SSN.value} the ANC stream must signal "exactframerate" (ST 2110-40:2023 §7).`);
     else checkFrameRate(n, exactframerate, add);
   }
+  if (!SSN && exactframerate) {
+    const lineText = fmtp.attr.line.text;
+    const end = lineText.trimEnd().length;
+    const sep = /;$/.test(lineText.trimEnd()) ? ' ' : '; ';
+    add(n, exactframerate.keyStart, exactframerate.keyEnd, 'info', 'ST40-08',
+      '"exactframerate" was added to ANC streams in ST 2110-40:2023, but no "SSN" says which edition this stream follows, and receivers then assume ST 2110-40:2018. Add "SSN=ST2110-40:2023".',
+      { title: 'Add SSN=ST2110-40:2023', start: end, end, text: `${sep}SSN=ST2110-40:2023;` });
+    checkFrameRate(n, exactframerate, add);
+  }
 }
 
 // ---------------------------------------------------------------- one essence per SDP
 
+/** Media sections grouped by essence, in order of first appearance, each with a unique short label. */
+function essenceGroups(media) {
+  const groups = new Map();
+  for (const md of media) {
+    const e = mediaEssence(md);
+    if (!groups.has(e.key)) groups.set(e.key, { ...e, media: [] });
+    groups.get(e.key).media.push(md);
+  }
+  const list = [...groups.values()];
+  const count = {};
+  for (const g of list) count[g.label] = (count[g.label] || 0) + 1;
+  const seen = {};
+  for (const g of list) if (count[g.label] > 1) { seen[g.label] = (seen[g.label] || 0) + 1; g.label = `${g.label}${seen[g.label]}`; }
+  return list;
+}
+
+/** Fix for several essences that reuse the same mids: rename all but the first essence's mids and add a DUP group for each. */
+function uniqueMidsFix(session, media) {
+  const groups = essenceGroups(media);
+  const midOf = (md) => { const a = md.attrs.find((x) => x.name === 'mid'); return a && a.value; };
+  if (groups.some((g) => { const ids = g.media.map(midOf).filter(Boolean); return new Set(ids).size !== ids.length; })) return undefined;
+  const taken = new Set(media.map(midOf).filter(Boolean));
+  const edits = [];
+  const renames = [];
+  for (const g of groups.slice(1)) {
+    const map = new Map();
+    for (const md of g.media) {
+      const a = md.attrs.find((x) => x.name === 'mid');
+      if (!a || !a.value) continue;
+      let id = `${g.label}-${a.value}`;
+      for (let i = 2; taken.has(id); i++) id = `${g.label}-${a.value}${i}`;
+      taken.add(id);
+      map.set(a.value, id);
+      edits.push({ line: a.line.n, start: a.valueStart, end: a.line.text.length, text: id });
+    }
+    renames.push(map);
+  }
+  if (!edits.length) return undefined;
+  for (const a of session.attrs.filter((x) => x.name === 'group' && /^DUP /.test(x.value || ''))) {
+    const ids = a.value.split(' ').slice(1).filter(Boolean);
+    const added = renames.filter((map) => ids.every((id) => map.has(id))).map((map) => `a=group:DUP ${ids.map((id) => map.get(id)).join(' ')}`);
+    if (added.length) edits.push(insertAfterEdit(a.line, added.join('\n')));
+  }
+  const example = edits[0].text;
+  return { title: `Give each essence its own mids (e.g. "${example}") and a=group:DUP line`, edits, preferred: false };
+}
+
 function checkSingleEssence(media, wholeLine) {
-  const withEnc = media.filter((m) => m.fmts && m.rtpmap[m.fmts[0]]);
-  const ref = withEnc.find((m) => m.enc);
-  if (!ref) return;
-  const desc = (m) => `${m.type} ${m.rtpmap[m.fmts[0]].encoding}`;
-  for (const m of withEnc) {
-    if (m === ref) continue;
-    if (m.type !== ref.type || m.rtpmap[m.fmts[0]].encoding.toLowerCase() !== ref.rtpmap[ref.fmts[0]].encoding.toLowerCase()) {
-      wholeLine(m.mLine, 'warning', 'ST10-34', `An ST 2110 SDP file describes one essence (plus its ST 2022-7 copies). Stream ${m.index} is "${desc(m)}" but stream ${ref.index} is "${desc(ref)}"; use a separate SDP file for each.`);
+  const groups = essenceGroups(media.filter((m) => m.fmts && m.rtpmap[m.fmts[0]])); // a stream without rtpmap has no known essence
+  const ref = groups.find((g) => g.media.some((m) => m.enc));
+  if (!ref || groups.length < 2) return;
+  const refMd = ref.media[0];
+  const summary = groups.map((g) => `${g.text} (stream${g.media.length > 1 ? 's' : ''} ${g.media.map((m) => m.index).join(', ')})`).join(', ');
+  for (const g of groups) {
+    if (g === ref) continue;
+    for (const m of g.media) {
+      wholeLine(m.mLine, 'warning', 'ST10-34',
+        `Stream ${m.index} is ${g.text}, but stream ${refMd.index} is ${ref.text}. An ST 2110 SDP file describes one sender: one essence plus its ST 2022-7 copies, as NMOS IS-05 and most receivers expect. `
+        + `This file has ${groups.length} essences: ${summary}. Use the quick fix "Split into one SDP file per essence".`,
+        undefined, [{ line: refMd.mLine.n, start: 0, end: refMd.mLine.text.length, message: `Stream ${refMd.index}: ${ref.text}` }]);
     }
   }
 }
 
-module.exports = { validate, parse, parseParams, suggest };
+/**
+ * Splits an SDP with several essences into one SDP text per essence: the session section is copied into each,
+ * with "a=group" lines narrowed to the mids that file still has. Returns [{ label, description, text }].
+ */
+function splitByEssence(text) {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const { session, media } = parse(text);
+  return essenceGroups(media).map((g) => {
+    const mids = new Set(g.media.flatMap((md) => md.attrs.filter((a) => a.name === 'mid').map((a) => a.value)));
+    const head = [];
+    for (const l of session.lines) {
+      const gm = l.type === 'a' && /^group:(\S+)((?: +\S+)*)\s*$/.exec(l.value || '');
+      if (!gm) { head.push(l.text); continue; }
+      const ids = gm[2].trim().split(/ +/).filter(Boolean);
+      const keep = ids.filter((id) => mids.has(id));
+      if (keep.length === ids.length) head.push(l.text);
+      else if (keep.length >= 2) head.push(`a=group:${gm[1]} ${keep.join(' ')}`);
+    }
+    const body = g.media.flatMap((md) => md.lines.map((l) => l.text));
+    return { label: g.label, description: g.text, text: [...head, ...body].join(eol) + eol };
+  });
+}
+
+module.exports = { validate, parse, parseParams, suggest, splitByEssence };

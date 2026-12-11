@@ -2,7 +2,7 @@
   "name": "st2110-sdp",
   "displayName": "SMPTE ST 2110 SDP",
   "description": "Syntax highlighting, validation, hovers and outline for SMPTE ST 2110 / ST 2022-7 SDP files.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "jojo024",
   "license": "MIT",
   "icon": "icon.png",
@@ -82,6 +82,11 @@
         "command": "st2110Sdp.ignoreRule",
         "title": "Ignore SDP rule",
         "category": "ST 2110 SDP"
+      },
+      {
+        "command": "st2110Sdp.splitByEssence",
+        "title": "Split into one SDP file per essence",
+        "category": "ST 2110 SDP"
       }
     ],
     "menus": {
@@ -89,6 +94,10 @@
         {
           "command": "st2110Sdp.ignoreRule",
           "when": "false"
+        },
+        {
+          "command": "st2110Sdp.splitByEssence",
+          "when": "editorLangId == sdp"
         }
       ]
     },

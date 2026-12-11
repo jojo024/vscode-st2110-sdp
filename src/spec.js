@@ -147,9 +147,9 @@ const ATTRIBUTES = {
   'source-filter': '`a=source-filter: incl IN IP4 <destination> <source> ...` — source-specific multicast filter (RFC 4570).',
   group: '`a=group:DUP <mid> <mid>` — session-level grouping; `DUP` marks ST 2022-7 redundant copies of the same stream (RFC 7104).',
   mid: '`a=mid:<id>` — media stream identification, referenced by `a=group` (RFC 5888).',
+  framecount: 'Samples per packet. Not part of ST 2110-30, AES67 or RFC 8866 (some RAVENNA devices add it); ST 2110 receivers take the packet size from `a=ptime` and ignore this.',
   ptime: 'Packet time in milliseconds. Required for ST 2110-30 audio: `1` (1 ms, levels A/B) or `0.125` (125 µs, level C).',
   maxptime: 'Maximum packet time in milliseconds (RFC 8866).',
-  framecount: 'Number of frames per packet (legacy).',
   recvonly: 'Direction: receive only.', sendonly: 'Direction: send only.', sendrecv: 'Direction: send and receive.', inactive: 'Direction: inactive.',
 };
 
