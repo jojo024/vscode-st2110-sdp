@@ -286,7 +286,7 @@ function validate(text) {
         }
       } else if (a.name === 'mid') {
         if (counts.mid > 1) wholeLine(a.line, 'error', 'DUP01', 'A media section can only have one "a=mid" (RFC 5888).');
-        else if (mids.has(v)) add(a.line.n, a.valueStart, a.line.text.length, 'error', 'DUP02', `Media ID "${v}" is already used by stream ${mids.get(v).index}; mids must be unique (RFC 5888).`);
+        else if (mids.has(v)) add(a.line.n, a.valueStart, a.line.text.length, 'error', 'DUP02', `Media ID "${v}" is already used by stream ${mids.get(v).index}; mids must be unique within the SDP (RFC 5888). With several essences in one file, give each stream its own mid (e.g. "video-1", "video-2", "audio-1", "audio-2") and add one "a=group:DUP" line per ST 2022-7 pair.`);
         else { mids.set(v, md); md.mid = v; }
       } else if (a.name === 'ptime' || a.name === 'maxptime') {
         if (!/^\d+(\.\d+)?$/.test(v)) add(a.line.n, a.valueStart, a.line.text.length, 'error', 'SDP048', `"${a.name}" must be a number of milliseconds, e.g. 1 or 0.125.`);
@@ -365,7 +365,6 @@ function validate(text) {
 
   checkDuplication(session, media, mids, wholeLine, add);
   checkDestinations(media, add);
-  checkSingleEssence(media, wholeLine);
 
   diags.sort((a, b) => a.line - b.line || a.start - b.start);
   return diags;
@@ -893,21 +892,6 @@ function checkAncSsn(fmtp, wholeLine, add) {
   if (SSN && SSN.value !== 'ST2110-40:2018') {
     if (!exactframerate) add(n, SSN.valStart, SSN.valEnd, 'error', 'ST40-06', `With ${SSN.value} the ANC stream must signal "exactframerate" (ST 2110-40:2023 §7).`);
     else checkFrameRate(n, exactframerate, add);
-  }
-}
-
-// ---------------------------------------------------------------- one essence per SDP
-
-function checkSingleEssence(media, wholeLine) {
-  const withEnc = media.filter((m) => m.fmts && m.rtpmap[m.fmts[0]]);
-  const ref = withEnc.find((m) => m.enc);
-  if (!ref) return;
-  const desc = (m) => `${m.type} ${m.rtpmap[m.fmts[0]].encoding}`;
-  for (const m of withEnc) {
-    if (m === ref) continue;
-    if (m.type !== ref.type || m.rtpmap[m.fmts[0]].encoding.toLowerCase() !== ref.rtpmap[ref.fmts[0]].encoding.toLowerCase()) {
-      wholeLine(m.mLine, 'warning', 'ST10-34', `An ST 2110 SDP file describes one essence (plus its ST 2022-7 copies). Stream ${m.index} is "${desc(m)}" but stream ${ref.index} is "${desc(ref)}"; use a separate SDP file for each.`);
-    }
   }
 }
 

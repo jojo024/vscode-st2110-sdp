@@ -2,7 +2,7 @@
   "name": "st2110-sdp",
   "displayName": "SMPTE ST 2110 SDP",
   "description": "Syntax highlighting, validation, hovers and outline for SMPTE ST 2110 / ST 2022-7 SDP files.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "jojo024",
   "license": "MIT",
   "icon": "icon.png",

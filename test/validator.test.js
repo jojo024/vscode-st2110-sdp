@@ -66,7 +66,7 @@ const cases = [
   // ST 2110-10
   ['SRTP', sub1(VIDEO, 'm=video 20000 RTP/AVP 96', 'm=video 20000 RTP/SAVP 96'), ['ST10-01']],
   ['static payload type', sub(sub(VIDEO, 'RTP/AVP 96', 'RTP/AVP 34'), ':96 ', ':34 '), ['ST10-02', 'ST10-02']],
-  ['raw in m=audio', sub1(VIDEO, 'm=video 20000 RTP/AVP 96\nc=IN IP4 239.1.1.1', 'm=audio 20000 RTP/AVP 96\nc=IN IP4 239.1.1.1'), ['ST10-03', 'DUP07', 'ST10-34'], 'video'],
+  ['raw in m=audio', sub1(VIDEO, 'm=video 20000 RTP/AVP 96\nc=IN IP4 239.1.1.1', 'm=audio 20000 RTP/AVP 96\nc=IN IP4 239.1.1.1'), ['ST10-03', 'DUP07'], 'video'],
   ['wrong video clock', sub1(VIDEO, 'raw/90000', 'raw/48000'), ['ST10-05', 'DUP07'], '90000'],
   ['missing ts-refclk', sub1(VIDEO, 'a=ts-refclk:ptp=IEEE1588-2008:00-1D-C1-FF-FE-12-34-56:127\n', ''), ['ST10-11']],
   ['missing mediaclk', sub1(VIDEO, 'a=mediaclk:direct=0\n', ''), ['ST10-13']],
@@ -84,7 +84,7 @@ const cases = [
   ['SSM without source-filter', sub(sub1(VIDEO, 'a=source-filter: incl IN IP4 239.1.1.1 192.168.1.10\n', ''), '239.1.1.1', '232.1.1.1'), ['ST10-30']],
   ['multicast without source-filter', sub1(VIDEO, 'a=source-filter: incl IN IP4 239.1.1.1 192.168.1.10\n', ''), ['ST10-31']],
   ['MAXUDP out of range', sub1(VIDEO, 'TP=2110TPN;', 'TP=2110TPN; MAXUDP=9000;'), ['ST10-32', 'DUP07']],
-  ['mixed essences', `${AUDIO}m=video 5006 RTP/AVP 100\nc=IN IP4 239.100.9.11/32\na=source-filter: incl IN IP4 239.100.9.11 192.168.10.21\na=rtpmap:100 smpte291/90000\na=ts-refclk:ptp=IEEE1588-2008:traceable\na=mediaclk:direct=0\n`, ['ST10-34']],
+  ['mixed essences allowed', `${AUDIO}m=video 5006 RTP/AVP 100\nc=IN IP4 239.100.9.11/32\na=source-filter: incl IN IP4 239.100.9.11 192.168.10.21\na=rtpmap:100 smpte291/90000\na=ts-refclk:ptp=IEEE1588-2008:traceable\na=mediaclk:direct=0\n`, []],
   // source-filter
   ['source-filter syntax', sub1(VIDEO, 'a=source-filter: incl IN IP4 239.1.1.1 192.168.1.10', 'a=source-filter: include 239.1.1.1'), ['SF01']],
   ['source-filter dest mismatch', sub1(VIDEO, 'incl IN IP4 239.1.1.1 192', 'incl IN IP4 239.1.1.9 192'), ['SF02'], '239.1.1.1'],

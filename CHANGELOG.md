@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Removed the ST10-34 warning about several essences (video, audio, ANC) in one SDP file. ST 2110 does not
+  forbid it, and many devices publish one SDP with all of their essences.
+- The duplicate-mid error (DUP02) now explains how to name mids and DUP groups when one file holds several
+  ST 2022-7 pairs.
+
 ## 0.2.1
 
 - Long lines (such as `a=fmtp`) now wrap at the window edge in SDP files, with the wrapped part indented.
