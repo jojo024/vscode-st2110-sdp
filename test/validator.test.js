@@ -85,6 +85,8 @@ const cases = [
   ['multicast without source-filter', sub1(VIDEO, 'a=source-filter: incl IN IP4 239.1.1.1 192.168.1.10\n', ''), ['ST10-31']],
   ['MAXUDP out of range', sub1(VIDEO, 'TP=2110TPN;', 'TP=2110TPN; MAXUDP=9000;'), ['ST10-32', 'DUP07']],
   ['mixed essences allowed', `${AUDIO}m=video 5006 RTP/AVP 100\nc=IN IP4 239.100.9.11/32\na=source-filter: incl IN IP4 239.100.9.11 192.168.10.21\na=rtpmap:100 smpte291/90000\na=ts-refclk:ptp=IEEE1588-2008:traceable\na=mediaclk:direct=0\n`, []],
+  ['ANC before audio', `${ANC}${AUDIO.slice(AUDIO.indexOf('m='))}`, ['ST10-35']],
+  ['audio before video', `${AUDIO}${VIDEO.slice(VIDEO.indexOf('m='))}`, ['ST10-35', 'ST10-35']],
   // source-filter
   ['source-filter syntax', sub1(VIDEO, 'a=source-filter: incl IN IP4 239.1.1.1 192.168.1.10', 'a=source-filter: include 239.1.1.1'), ['SF01']],
   ['source-filter dest mismatch', sub1(VIDEO, 'incl IN IP4 239.1.1.1 192', 'incl IN IP4 239.1.1.9 192'), ['SF02'], '239.1.1.1'],

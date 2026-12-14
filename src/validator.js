@@ -365,6 +365,7 @@ function validate(text) {
 
   checkDuplication(session, media, mids, wholeLine, add);
   checkDestinations(media, add);
+  checkEssenceOrder(media, wholeLine);
 
   diags.sort((a, b) => a.line - b.line || a.start - b.start);
   return diags;
@@ -892,6 +893,25 @@ function checkAncSsn(fmtp, wholeLine, add) {
   if (SSN && SSN.value !== 'ST2110-40:2018') {
     if (!exactframerate) add(n, SSN.valStart, SSN.valEnd, 'error', 'ST40-06', `With ${SSN.value} the ANC stream must signal "exactframerate" (ST 2110-40:2023 §7).`);
     else checkFrameRate(n, exactframerate, add);
+  }
+}
+
+// ---------------------------------------------------------------- essence order
+
+// Not a SMPTE rule, but receivers that read a multi-essence SDP often map its streams by position,
+// expecting video first, then audio, then ANC (metadata).
+function checkEssenceOrder(media, wholeLine) {
+  const RANK = { video: 0, audio: 1, anc: 2 };
+  const NAME = ['video', 'audio', 'ANC'];
+  const kindOf = (m) => (m.enc ? m.enc.kind : m.type === 'audio' || m.type === 'video' ? m.type : null);
+  let last = null;
+  for (const m of media) {
+    const kind = kindOf(m);
+    if (!kind) continue;
+    const rank = RANK[kind];
+    if (last && rank < last.rank) {
+      wholeLine(m.mLine, 'warning', 'ST10-35', `This ${NAME[rank]} stream (stream ${m.index}) comes after ${NAME[last.rank]} stream ${last.m.index}. Receivers usually expect the streams in the order video, audio, ANC; move it up.`);
+    } else last = { rank, m };
   }
 }
 

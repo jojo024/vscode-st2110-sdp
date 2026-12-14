@@ -4,6 +4,8 @@
 
 - Removed the ST10-34 warning about several essences (video, audio, ANC) in one SDP file. ST 2110 does not
   forbid it, and many devices publish one SDP with all of their essences.
+- New warning ST10-35 when such a file does not list its streams as video, then audio, then ANC: receivers
+  often map the streams by position and expect that order.
 - The duplicate-mid error (DUP02) now explains how to name mids and DUP groups when one file holds several
   ST 2022-7 pairs.
 
