@@ -2,6 +2,7 @@
 const vscode = require('vscode');
 const { validate, parseParams } = require('./validator');
 const spec = require('./spec');
+const compareView = require('./compareView');
 
 const SOURCE = 'ST 2110 SDP';
 
@@ -226,6 +227,7 @@ function activate(context) {
       },
     }),
   );
+  compareView.register(context);
   refreshAll();
 }
 

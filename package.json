@@ -1,8 +1,8 @@
 {
   "name": "st2110-sdp",
   "displayName": "SMPTE ST 2110 SDP",
-  "description": "Syntax highlighting, validation, hovers and outline for SMPTE ST 2110 / ST 2022-7 SDP files.",
-  "version": "0.2.1",
+  "description": "Syntax highlighting, validation, hovers, outline and side-by-side comparison for SMPTE ST 2110 / ST 2022-7 SDP files.",
+  "version": "0.3.0",
   "publisher": "jojo024",
   "license": "MIT",
   "icon": "icon.png",
@@ -82,6 +82,13 @@
         "command": "st2110Sdp.ignoreRule",
         "title": "Ignore SDP rule",
         "category": "ST 2110 SDP"
+      },
+      {
+        "command": "st2110Sdp.compare",
+        "title": "Compare SDP Files…",
+        "shortTitle": "Compare SDP",
+        "category": "ST 2110 SDP",
+        "icon": "$(diff)"
       }
     ],
     "menus": {
@@ -89,6 +96,27 @@
         {
           "command": "st2110Sdp.ignoreRule",
           "when": "false"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "st2110Sdp.compare",
+          "when": "resourceExtname =~ /^\\.sdp$/i",
+          "group": "3_compare@9"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "st2110Sdp.compare",
+          "when": "editorLangId == sdp && !isInDiffEditor",
+          "group": "navigation@9"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "st2110Sdp.compare",
+          "when": "resourceExtname =~ /^\\.sdp$/i",
+          "group": "3_compare@9"
         }
       ]
     },
@@ -101,7 +129,7 @@
   },
   "scripts": {
     "build:grammar": "node scripts/build-grammar.js",
-    "test": "node test/grammar.test.js && node test/validator.test.js",
+    "test": "node test/grammar.test.js && node test/validator.test.js && node test/compare.test.js",
     "package": "vsce package"
   },
   "devDependencies": {

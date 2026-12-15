@@ -1,6 +1,6 @@
 # SMPTE ST 2110 SDP for VS Code
 
-Syntax highlighting, folding and an outline for **SDP** files (RFC 4566 / RFC 8866) as used in
+Syntax highlighting, validation, folding, an outline and side-by-side comparison for **SDP** files (RFC 4566 / RFC 8866) as used in
 **SMPTE ST 2110** broadcast IP and **ST 2022-7** redundant (DUP) streams.
 
 ![An ST 2110 SDP highlighted in the Dark+ theme](preview-dark.png)
@@ -39,6 +39,28 @@ The rules are based on the published RFCs and on AMWA's open-source
 [sdpoker](https://github.com/AMWA-TV/sdpoker) ST 2110 checker. They are not a substitute for the
 SMPTE documents, so if a rule disagrees with your edition of a standard, ignore it and
 [open an issue](https://github.com/jojo024/vscode-st2110-sdp/issues).
+
+### Compare two SDP files
+
+Run **ST 2110 SDP: Compare SDP Files…** to see two SDPs side by side, field by field. Start it from:
+
+- the **Explorer**: select two `.sdp` files (`Ctrl`/`Cmd`+click), right-click, **Compare SDP Files…**;
+- the **diff icon** in the title bar of an open SDP, or right-click a single `.sdp` file, then pick the
+  other file from the list of open and workspace SDPs, or **Browse…** for one anywhere on disk;
+- the Command Palette.
+
+Unlike a plain text diff, the comparison understands SDP:
+
+- **Streams are paired** by `a=mid`, then by media type and order, so reordered `m=` sections still line up.
+  A stream only one file has is shown as such.
+- **`a=fmtp` is split into its parameters**, so their order, spacing and the payload type number
+  (`96` vs `98`) do not matter: you see `width 1920 → 1280`, `interlace` only on the left, and so on.
+- `o=`, `c=` and `m=` are split into their fields (session version, address, TTL, port, …), and the
+  part of a value that changed is highlighted (`239.10.1.`**`1`** vs `239.10.1.`**`2`**).
+
+**Only differences** hides the matching rows. Click a value to jump to its line in that file. The view
+updates as you edit either file. **Swap** exchanges the sides, and **Text diff** opens VS Code's own
+line-by-line diff of the two files.
 
 ### Hover help
 
@@ -81,10 +103,10 @@ From the **VS Code Marketplace**: search for `ST 2110 SDP` in the Extensions vie
 code --install-extension jojo024.st2110-sdp
 ```
 
-Or download [`st2110-sdp-0.2.1.vsix`](https://github.com/jojo024/vscode-st2110-sdp/raw/main/dist/st2110-sdp-0.2.1.vsix), then:
+Or download [`st2110-sdp-0.3.0.vsix`](https://github.com/jojo024/vscode-st2110-sdp/raw/main/dist/st2110-sdp-0.3.0.vsix), then:
 
 ```bash
-code --install-extension st2110-sdp-0.2.1.vsix
+code --install-extension st2110-sdp-0.3.0.vsix
 ```
 
 Or, in VS Code: Extensions view → `…` → **Install from VSIX…**
@@ -94,7 +116,7 @@ Or, in VS Code: Extensions view → `…` → **Install from VSIX…**
 ```bash
 npm install
 npm run build:grammar   # regenerate syntaxes/sdp.tmLanguage.json from scripts/build-grammar.js
-npm test                # grammar scopes (vscode-textmate) + 111 validator cases
+npm test                # grammar scopes (vscode-textmate) + 111 validator cases + comparison tests
 npm run package         # build the .vsix
 ```
 

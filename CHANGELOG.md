@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Compare SDP Files**: a side-by-side, field-by-field comparison of two SDP files. Streams are paired by
+  `a=mid` (then by media type and order), `a=fmtp` parameters are compared one by one regardless of order,
+  and changed parts of values are highlighted. Start it from two files selected in the Explorer, the diff
+  icon in an SDP editor's title bar, or the Command Palette. Click a value to jump to its line.
+
 ## 0.2.1
 
 - Long lines (such as `a=fmtp`) now wrap at the window edge in SDP files, with the wrapped part indented.
